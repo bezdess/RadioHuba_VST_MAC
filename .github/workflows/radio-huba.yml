@@ -1,0 +1,151 @@
+name: Radio Huba Mac and Linux
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  macos:
+    runs-on: macos-15-intel
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Build universal FFmpeg libraries
+        run: bash ci/build-ffmpeg-macos.sh "$RUNNER_TEMP/ffmpeg"
+      - name: Build universal VST3 and AU
+        run: |
+          set -euo pipefail
+          git clone --depth 1 --branch 8.0.8 https://github.com/juce-framework/JUCE.git "$RUNNER_TEMP/JUCE"
+          sdk="$(xcrun --sdk macosx --show-sdk-path)"
+          ff="$RUNNER_TEMP/ffmpeg/universal"
+          cmake -S source/plugin -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            "-DJUCE_DIR=$RUNNER_TEMP/JUCE" "-DCMAKE_OSX_SYSROOT=$sdk" \
+            -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0 '-DCMAKE_OSX_ARCHITECTURES=arm64;x86_64' \
+            "-DCMAKE_PREFIX_PATH=$ff" '-DCMAKE_BUILD_RPATH=@loader_path/../Frameworks' \
+            -DFMRADIO_REQUIRE_FFMPEG=ON '-DFMRADIO_FORMATS=VST3;AU'
+          cmake --build build --parallel 4 --target FMRadio_VST3 FMRadio_AU FMRadioStreamSmoke
+      - name: Check stream decoding
+        run: bash ci/test-stream.sh build/FMRadioStreamSmoke
+      - name: Embed libraries and verify both bundles
+        run: |
+          set -euo pipefail
+          base="$PWD/build/FMRadio_artefacts/Release"
+          ff="$RUNNER_TEMP/ffmpeg/universal/lib"
+          name='Radio Huba (Glinki Audio)'
+          for plugin in "$base/VST3/$name.vst3" "$base/AU/$name.component"; do
+            frameworks="$plugin/Contents/Frameworks"
+            mkdir -p "$frameworks"
+            for dylib in "$ff"/lib*.*.dylib; do
+              cp "$dylib" "$frameworks/"
+              codesign --force --sign - "$frameworks/${dylib##*/}"
+            done
+            exe=$(/usr/libexec/PlistBuddy -c 'Print CFBundleExecutable' "$plugin/Contents/Info.plist")
+            binary="$plugin/Contents/MacOS/$exe"
+            lipo "$binary" -verify_arch arm64 x86_64
+            if otool -l "$binary" | grep -F "path $ff (offset" >/dev/null; then
+              install_name_tool -delete_rpath "$ff" "$binary"
+            fi
+            otool -l "$binary" | grep -F 'path @loader_path/../Frameworks (offset'
+            for dependency in "$binary" "$frameworks/"*.dylib; do
+              while IFS= read -r path; do
+                case "$path" in
+                  @rpath/*) test -f "$frameworks/${path#@rpath/}" ;;
+                  /usr/lib/*|/System/Library/*) ;;
+                  *) echo "Unexpected shared library: $path"; exit 1 ;;
+                esac
+              done < <(otool -L "$dependency" | awk '/compatibility version/ { print $1 }')
+            done
+            codesign --force --sign - "$plugin"
+            codesign --verify --deep --strict "$plugin"
+          done
+          manifest="$base/VST3/$name.vst3/Contents/Resources/moduleinfo.json"
+          grep -F ABCDEF019182FAEB476C6B61466D5264 "$manifest"
+          grep -F ABCDEF011234ABCD476C6B61466D5264 "$manifest"
+      - name: Validate Mac plugins
+        run: |
+          set -euo pipefail
+          base="$PWD/build/FMRadio_artefacts/Release"
+          name='Radio Huba (Glinki Audio)'
+          curl -fsSL --retry 3 https://github.com/Tracktion/pluginval/releases/download/v1.0.4/pluginval_macOS.zip -o "$RUNNER_TEMP/pluginval.zip"
+          ditto -x -k "$RUNNER_TEMP/pluginval.zip" "$RUNNER_TEMP/pluginval"
+          "$RUNNER_TEMP/pluginval/pluginval.app/Contents/MacOS/pluginval" --strictness-level 10 --validate "$base/VST3/$name.vst3"
+          au="$base/AU/$name.component"
+          plist="$au/Contents/Info.plist"
+          type=$(/usr/libexec/PlistBuddy -c 'Print AudioComponents:0:type' "$plist")
+          sudo mkdir -p /Library/Audio/Plug-Ins/Components
+          sudo ditto "$au" "/Library/Audio/Plug-Ins/Components/$name.component"
+          killall AudioComponentRegistrar 2>/dev/null || true
+          for attempt in 1 2 3 4 5 6; do
+            listing="$(auval -a)"
+            if awk -v t="$type" '$1==t && $2=="FmRd" && $3=="Glka" { found=1 } END { exit !found }' <<< "$listing"; then break; fi
+            sleep 2
+          done
+          auval -v "$type" FmRd Glka
+      - name: Create and verify Mac installer
+        run: |
+          set -euo pipefail
+          base=build/FMRadio_artefacts/Release
+          name='Radio Huba (Glinki Audio)'
+          mkdir -p payload/Library/Audio/Plug-Ins/{VST3,Components} disk
+          ditto "$base/VST3/$name.vst3" "payload/Library/Audio/Plug-Ins/VST3/$name.vst3"
+          ditto "$base/AU/$name.component" "payload/Library/Audio/Plug-Ins/Components/$name.component"
+          cp README.md docs/FFmpeg-COPYING.LGPLv2.1 disk/
+          pkgbuild --root payload --identifier com.glinkiaudio.fmradio.installer --version 1.1.4 --install-location / "disk/Install Radio Huba.pkg"
+          hdiutil create -volname 'Radio Huba' -srcfolder disk -format UDZO Radio-Huba-1.1.4-macOS.dmg
+          hdiutil verify Radio-Huba-1.1.4-macOS.dmg
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Radio-Huba-1.1.4-macOS
+          path: Radio-Huba-1.1.4-macOS.dmg
+          if-no-files-found: error
+
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ninja-build xvfb xauth ffmpeg \
+            libasound2-dev libjack-jackd2-dev libfreetype-dev libfontconfig1-dev \
+            libx11-dev libxcomposite-dev libxcursor-dev libxext-dev libxinerama-dev libxrandr-dev \
+            libgl1-mesa-dev libglu1-mesa-dev libcurl4-openssl-dev libexpat1-dev \
+            libavformat-dev libavcodec-dev libavutil-dev libswresample-dev
+      - name: Build VST3 and playback test
+        run: |
+          set -euo pipefail
+          git clone --depth 1 --branch 8.0.8 https://github.com/juce-framework/JUCE.git "$RUNNER_TEMP/JUCE"
+          cmake -S source/plugin -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            "-DJUCE_DIR=$RUNNER_TEMP/JUCE" -DFMRADIO_REQUIRE_FFMPEG=ON -DFMRADIO_FORMATS=VST3
+          cmake --build build --parallel 3 --target FMRadio_VST3 FMRadioStreamSmoke
+      - name: Check stream decoding
+        run: bash ci/test-stream.sh build/FMRadioStreamSmoke
+      - name: Validate and package Linux VST3
+        run: |
+          set -euo pipefail
+          name='Radio Huba (Glinki Audio)'
+          plugin="$PWD/build/FMRadio_artefacts/Release/VST3/$name.vst3"
+          binary="$plugin/Contents/x86_64-linux/$name.so"
+          file "$binary" | grep -E 'ELF 64-bit.*x86-64'
+          dependencies="$(ldd "$binary")"
+          printf '%s\n' "$dependencies"
+          if grep -F 'not found' <<< "$dependencies"; then exit 1; fi
+          grep -F ABCDEF019182FAEB476C6B61466D5264 "$plugin/Contents/Resources/moduleinfo.json"
+          grep -F ABCDEF011234ABCD476C6B61466D5264 "$plugin/Contents/Resources/moduleinfo.json"
+          curl -fsSL --retry 3 https://github.com/Tracktion/pluginval/releases/download/v1.0.4/pluginval_Linux.zip -o "$RUNNER_TEMP/pluginval.zip"
+          unzip -q "$RUNNER_TEMP/pluginval.zip" -d "$RUNNER_TEMP/pluginval"
+          chmod +x "$RUNNER_TEMP/pluginval/pluginval"
+          xvfb-run -a "$RUNNER_TEMP/pluginval/pluginval" --strictness-level 10 --validate "$plugin"
+          mkdir -p dist
+          cp -R "$plugin" README.md dist/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Radio-Huba-1.1.4-Linux-x86_64
+          path: dist/
+          if-no-files-found: error
