@@ -34,6 +34,7 @@ juce_add_plugin(FMRadio
     BUNDLE_ID com.glinkiaudio.fmradio
     PLUGIN_MANUFACTURER_CODE Glka
     PLUGIN_CODE FmRd
+    AU_MAIN_TYPE kAudioUnitType_Generator
     IS_SYNTH TRUE
     NEEDS_MIDI_INPUT FALSE
     NEEDS_MIDI_OUTPUT FALSE
