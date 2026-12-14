@@ -34,7 +34,7 @@ jobs:
           set -euo pipefail
           base="$PWD/build/FMRadio_artefacts/Release"
           ff="$RUNNER_TEMP/ffmpeg/universal/lib"
-          name='Radio Huba (Glinki Audio)'
+          name='Radio Huba'
           for plugin in "$base/VST3/$name.vst3" "$base/AU/$name.component"; do
             frameworks="$plugin/Contents/Frameworks"
             mkdir -p "$frameworks"
@@ -68,7 +68,7 @@ jobs:
         run: |
           set -euo pipefail
           base="$PWD/build/FMRadio_artefacts/Release"
-          name='Radio Huba (Glinki Audio)'
+          name='Radio Huba'
           curl -fsSL --retry 3 https://github.com/Tracktion/pluginval/releases/download/v1.0.4/pluginval_macOS.zip -o "$RUNNER_TEMP/pluginval.zip"
           ditto -x -k "$RUNNER_TEMP/pluginval.zip" "$RUNNER_TEMP/pluginval"
           "$RUNNER_TEMP/pluginval/pluginval.app/Contents/MacOS/pluginval" --strictness-level 10 --validate "$base/VST3/$name.vst3"
@@ -88,7 +88,7 @@ jobs:
         run: |
           set -euo pipefail
           base=build/FMRadio_artefacts/Release
-          name='Radio Huba (Glinki Audio)'
+          name='Radio Huba'
           mkdir -p payload/Library/Audio/Plug-Ins/{VST3,Components} disk
           ditto "$base/VST3/$name.vst3" "payload/Library/Audio/Plug-Ins/VST3/$name.vst3"
           ditto "$base/AU/$name.component" "payload/Library/Audio/Plug-Ins/Components/$name.component"
@@ -129,7 +129,7 @@ jobs:
       - name: Validate and package Linux VST3
         run: |
           set -euo pipefail
-          name='Radio Huba (Glinki Audio)'
+          name='Radio Huba'
           plugin="$PWD/build/FMRadio_artefacts/Release/VST3/$name.vst3"
           binary="$plugin/Contents/x86_64-linux/$name.so"
           file "$binary" | grep -E 'ELF 64-bit.*x86-64'

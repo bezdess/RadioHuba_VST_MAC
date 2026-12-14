@@ -23,6 +23,12 @@ set(FMRADIO_FORMATS "${FMRADIO_DEFAULT_FORMATS}" CACHE STRING "JUCE plugin forma
 option(FMRADIO_USE_FFMPEG "Decode MP3/AAC/HLS with FFmpeg" ON)
 option(FMRADIO_REQUIRE_FFMPEG "Fail if FFmpeg is unavailable" OFF)
 
+if(WIN32)
+    set(FMRADIO_PRODUCT_NAME "Radio Huba (Glinki Audio)")
+else()
+    set(FMRADIO_PRODUCT_NAME "Radio Huba")
+endif()
+
 juce_add_plugin(FMRadio
     COMPANY_NAME "Glinki Audio"
     BUNDLE_ID com.glinkiaudio.fmradio
@@ -35,7 +41,7 @@ juce_add_plugin(FMRadio
     EDITOR_WANTS_KEYBOARD_FOCUS TRUE
     COPY_PLUGIN_AFTER_BUILD FALSE
     FORMATS ${FMRADIO_FORMATS}
-    PRODUCT_NAME "Radio Huba (Glinki Audio)"
+    PRODUCT_NAME "${FMRADIO_PRODUCT_NAME}"
     VST3_CATEGORIES "Instrument Generator Fx")
 
 juce_add_binary_data(FMRadioFonts

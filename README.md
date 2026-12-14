@@ -7,7 +7,7 @@ Radio Huba is an internet radio plug-in by Glinki Audio. Play live radio directl
 Download the artifact for your platform from the [latest successful Actions run](https://github.com/bezdess/RadioHuba_VST_MAC/actions/workflows/radio-huba.yml).
 
 - **macOS (Apple Silicon and Intel)**: Unzip the download, open the DMG, and run **Install Radio Huba.pkg**. It installs VST3 and AU. FFmpeg is included. Apple notarization is unavailable for this build.
-- **Linux (x86_64, built on Ubuntu 24.04)**: Unzip the download and copy the entire `Radio Huba (Glinki Audio).vst3` directory to `~/.vst3/`. The Ubuntu 24.04 runtime packages for the decoder are `libavformat60 libavcodec60 libavutil58 libswresample4`.
+- **Linux (x86_64, built on Ubuntu 24.04)**: Unzip the download and copy the entire `Radio Huba.vst3` directory to `~/.vst3/`. The Ubuntu 24.04 runtime packages for the decoder are `libavformat60 libavcodec60 libavutil58 libswresample4`.
 
 Add Radio Huba to an empty DAW track. It generates stereo audio directly from the stream and requires an internet connection. Station availability depends on the broadcaster.
 
