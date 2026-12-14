@@ -1,4 +1,5 @@
 #include "StreamEngine.h"
+#include <juce_events/juce_events.h>
 #include <array>
 #include <cmath>
 #include <iostream>
