@@ -45,6 +45,14 @@ juce_add_plugin(FMRadio
     PRODUCT_NAME "${FMRADIO_PRODUCT_NAME}"
     VST3_CATEGORIES "Instrument Generator Fx")
 
+# The VST3 instrument needs an event bus in Live. An AU generator (augn)
+# must reject MusicDeviceMIDIEvent. JUCE 8 shares the default across wrappers.
+if(TARGET FMRadio_AU)
+    target_compile_options(FMRadio_AU PRIVATE
+        -UJucePlugin_WantsMidiInput
+        -DJucePlugin_WantsMidiInput=0)
+endif()
+
 juce_add_binary_data(FMRadioFonts
     HEADER_NAME BinaryData.h
     NAMESPACE BinaryData

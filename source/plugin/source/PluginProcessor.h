@@ -22,7 +22,7 @@ public:
     bool hasEditor() const override { return true; }
 
     const juce::String getName() const override { return "Radio Huba (Glinki Audio)"; }
-    bool acceptsMidi() const override { return true; }
+    bool acceptsMidi() const override { return wrapperType == wrapperType_VST3; }
     bool producesMidi() const override { return false; }
     bool isMidiEffect() const override { return false; }
     double getTailLengthSeconds() const override { return 0.0; }
