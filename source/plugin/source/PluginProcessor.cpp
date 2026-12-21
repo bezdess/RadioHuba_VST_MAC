@@ -86,13 +86,13 @@ Processor::Processor()
 Processor::~Processor()
 {
     stream.stop();
-    browser.stopThread (3000);
+    browser.shutdown();
 }
 
 void Processor::notifyUi()
 {
     if (onUiRefresh)
-        juce::MessageManager::callAsync ([this] { if (onUiRefresh) onUiRefresh(); });
+        browser.post ([this] { if (onUiRefresh) onUiRefresh(); });
 }
 
 void Processor::prepareToPlay (double sampleRate, int samplesPerBlock)

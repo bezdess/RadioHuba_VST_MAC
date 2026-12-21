@@ -1,4 +1,5 @@
 #pragma once
+#include <memory>
 #include <juce_core/juce_core.h>
 #include "GenreTypes.h"
 #include <functional>
@@ -31,6 +32,10 @@ public:
 
     RadioBrowser();
     ~RadioBrowser() override;
+    void shutdown();
+
+    // The message queue can outlive a plugin instance.
+    void post (std::function<void()> task);
 
     void search (const juce::String& tag, const juce::String& countryCode,
                  const juce::String& nameQuery, const juce::String& order,
@@ -52,6 +57,10 @@ public:
     juce::String currentBase() const;
 
 private:
+    struct Gate { juce::CriticalSection lock; bool active = true; };
+    std::shared_ptr<Gate> gate = std::make_shared<Gate>();
+    juce::CriticalSection requestLock;
+    std::vector<std::weak_ptr<juce::WebInputStream>> requests;
     void run() override;
     bool discoverServers();
     juce::String getJson (const juce::String& pathAndQuery, int timeoutMs = 15000);

@@ -32,8 +32,37 @@ RadioBrowser::RadioBrowser() : juce::Thread ("FMRadio-API") {}
 
 RadioBrowser::~RadioBrowser()
 {
+    shutdown();
+}
+
+void RadioBrowser::post (std::function<void()> task)
+{
+    juce::MessageManager::callAsync ([state = gate, task = std::move (task)]
+    {
+        const juce::ScopedLock guard (state->lock);
+        if (state->active)
+            task();
+    });
+}
+
+void RadioBrowser::shutdown()
+{
+    {
+        const juce::ScopedLock guard (gate->lock);
+        gate->active = false;
+    }
     signalThreadShouldExit();
-    stopThread (4000);
+    notify();
+    std::vector<std::weak_ptr<juce::WebInputStream>> pending;
+    {
+        const juce::ScopedLock guard (requestLock);
+        pending.swap (requests);
+    }
+    for (auto& item : pending)
+        if (auto request = item.lock())
+            request->cancel();
+    // The worker joins the station search pool before returning.
+    waitForThreadToExit (-1);
 }
 
 juce::String RadioBrowser::currentBase() const
@@ -219,7 +248,7 @@ bool RadioBrowser::discoverServers()
     if (getaddrinfo ("all.api.radio-browser.info", "443", &hints, &res) == 0)
     {
         juce::StringArray hostSeen;
-        for (auto* p = res; p != nullptr; p = p->ai_next)
+        for (auto* p = res; p != nullptr && ! threadShouldExit(); p = p->ai_next)
         {
             char host[NI_MAXHOST] {};
             if (getnameinfo (p->ai_addr, (socklen_t) p->ai_addrlen, host, sizeof (host),
@@ -272,13 +301,19 @@ juce::String RadioBrowser::getJson (const juce::String& pathAndQuery, int timeou
     {
         if (threadShouldExit()) return {};
         juce::URL url (b + pathAndQuery);
-        auto opts = juce::URL::InputStreamOptions (juce::URL::ParameterHandling::inAddress)
-                        .withConnectionTimeoutMs (timeoutMs)
+        auto in = std::make_shared<juce::WebInputStream> (url, false);
+        in->withConnectionTimeout (timeoutMs)
                         .withNumRedirectsToFollow (5)
                         .withExtraHeaders ("User-Agent: " + juce::String (kUserAgent) + "\r\n"
                                            "Accept: application/json\r\n");
-        std::unique_ptr<juce::InputStream> in (url.createInputStream (opts));
-        if (in == nullptr)
+        {
+            const juce::ScopedLock guard (requestLock);
+            if (threadShouldExit()) return {};
+            requests.erase (std::remove_if (requests.begin(), requests.end(),
+                [] (const auto& w) { return w.expired(); }), requests.end());
+            requests.push_back (in);
+        }
+        if (! in->connect (nullptr))
         {
             lastErr = "no stream from " + b;
             std::cerr << "RadioBrowser: " << lastErr << "\n";
@@ -297,7 +332,7 @@ juce::String RadioBrowser::getJson (const juce::String& pathAndQuery, int timeou
         }
         return body;
     }
-    if (onError) juce::MessageManager::callAsync ([this, lastErr] { if (onError) onError (lastErr); });
+    if (onError) post ([this, lastErr] { if (onError) onError (lastErr); });
     return {};
 }
 
@@ -359,7 +394,7 @@ void RadioBrowser::run()
 {
     if (! discoverServers())
     {
-        if (onError) juce::MessageManager::callAsync ([this] { if (onError) onError ("No Radio Browser server"); });
+        if (onError) post ([this] { if (onError) onError ("No Radio Browser server"); });
         return;
     }
 
@@ -403,13 +438,13 @@ void RadioBrowser::run()
             auto body = getJson (path);
             auto list = parseStations (body);
             if (onStations)
-                juce::MessageManager::callAsync ([this, list, token] { if (onStations) onStations (list, token); });
+                post ([this, list, token] { if (onStations) onStations (list, token); });
         }
         else if (job == Job::GenreSearch)
         {
             auto list = runGenreSearch (g, cc, q, ord.isNotEmpty() ? ord : juce::String ("votes"), lim);
             if (onStations)
-                juce::MessageManager::callAsync ([this, list, token] { if (onStations) onStations (list, token); });
+                post ([this, list, token] { if (onStations) onStations (list, token); });
         }
         else if (job == Job::Random)
         {
@@ -418,16 +453,16 @@ void RadioBrowser::run()
             if (list.size() > 0)
                 pick = list[juce::Random::getSystemRandom().nextInt (list.size())];
             if (onRandomStation && pick.uuid.isNotEmpty())
-                juce::MessageManager::callAsync ([this, pick] { if (onRandomStation) onRandomStation (pick); });
+                post ([this, pick] { if (onRandomStation) onRandomStation (pick); });
             else if (pick.uuid.isEmpty() && onError)
-                juce::MessageManager::callAsync ([this] { if (onError) onError ("No random station"); });
+                post ([this] { if (onError) onError ("No random station"); });
         }
         else if (job == Job::Countries)
         {
             auto body = getJson ("/json/countrycodes?order=stationcount&reverse=true&hidebroken=true&limit=250");
             auto list = parseCountries (body);
             if (onCountries)
-                juce::MessageManager::callAsync ([this, list] { if (onCountries) onCountries (list); });
+                post ([this, list] { if (onCountries) onCountries (list); });
         }
         else if (job == Job::Resolve)
         {
@@ -441,7 +476,7 @@ void RadioBrowser::run()
                 // fallback: empty, caller may use cached url
             }
             if (onResolved)
-                juce::MessageManager::callAsync ([this, resolved, uuid] { if (onResolved) onResolved (resolved, uuid); });
+                post ([this, resolved, uuid] { if (onResolved) onResolved (resolved, uuid); });
         }
     }
 }
